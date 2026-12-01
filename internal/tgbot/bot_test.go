@@ -19,11 +19,12 @@ func TestInlineResults(t *testing.T) {
 			t.Fatalf("не нативная карточка: %+v", r)
 		}
 	}
-	// Тап по кнопке несёт код комнаты в data.
+	// Тап по кнопке (web_app) открывает игру в комнате.
 	rm, _ := got[0]["reply_markup"].(map[string]any)
 	row := rm["inline_keyboard"].([][]map[string]any)[0]
-	if row[0]["data"] != "ABC23" {
-		t.Errorf("в кнопке нет кода комнаты: %+v", row[0])
+	web, _ := row[0]["web_app"].(map[string]any)
+	if web["url"] != gameURL+"?room=ABC23" {
+		t.Errorf("в кнопке нет ссылки на комнату: %+v", row[0])
 	}
 
 	// Код комнаты — точечный вызов.

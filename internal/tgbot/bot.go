@@ -124,7 +124,11 @@ type update struct {
 type callback struct {
 	ID   string `json:"id"`
 	Data string `json:"data"`
-	From struct {
+	// GameShortName заполнен, когда тапнули нативную кнопку PLAY игровой
+	// карточки: на такой callback Telegram принимает game_url — он открывает
+	// игру внутри приложения.
+	GameShortName string `json:"game_short_name"`
+	From          struct {
 		ID int64 `json:"id"`
 	} `json:"from"`
 }
@@ -179,8 +183,8 @@ func gameInvite(code string) map[string]any {
 	}
 }
 
-// gameCard — нативная карточка игры для inline: кнопка «Играть» (callback_game)
-// везёт код комнаты в data; по тапу бот откроет игру прямо в этой комнате.
+// gameCard — нативная карточка игры для inline: под обложкой кнопка web_app
+// с кодом комнаты; нативная PLAY ведёт в меню игры (answerGame).
 func (b *Bot) gameCard(code string) map[string]any {
 	return map[string]any{
 		"type": "game", "id": "b" + code,
@@ -189,9 +193,17 @@ func (b *Bot) gameCard(code string) map[string]any {
 	}
 }
 
+// playButton — кнопка входа. web_app: Telegram открывает страницу ВНУТРИ
+// приложения (initData прилагается — есть tg id и имя) и для любого сообщения
+// с любой ссылкой. Обычная url-кнопка и ответ answerCallbackQuery(url) уходят
+// в системный браузер (а t.me из РФ ещё и недоступен) — их не используем.
 func playButton(data string) map[string]any {
+	u := gameURL
+	if code := roomCodeOf(data); code != "" {
+		u += "?room=" + code
+	}
 	return map[string]any{"inline_keyboard": [][]map[string]any{
-		{{"text": "▶️ Играть!", "callback_game": map[string]any{}, "data": data}},
+		{{"text": "▶️ Играть!", "web_app": map[string]any{"url": u}}},
 	}}
 }
 
@@ -332,6 +344,17 @@ func (b *Bot) answerURL(queryID, u string) {
 	}
 }
 
+// answerGame отвечает на тап нативной PLAY игровой карточки: game_url —
+// единственный способ открыть игру ВНУТРИ Telegram ответом на callback.
+func (b *Bot) answerGame(queryID, u string) {
+	if _, err := b.call("answerCallbackQuery", url.Values{
+		"callback_query_id": {queryID},
+		"game_url":          {u},
+	}); err != nil {
+		log.Printf("tgbot: answerGame(%s) не прошёл: %v", u, err)
+	}
+}
+
 // commandName распознаёт «/имя[@бот] аргумент» → (имя, аргумент-в-верхний-регистр).
 func commandName(text string) (string, string) {
 	fields := strings.Fields(text)
@@ -384,7 +407,7 @@ func (b *Bot) postInvite(chatID int64, fromName, code string, join bool) {
 	if join {
 		text = fmt.Sprintf("⚓️ <b>%s</b> присоединяется к бою — тапните тоже!", fromName)
 	}
-	markup := `{"inline_keyboard":[[{"text":"▶️ В бой!","url":"` + gameURL + "?room=" + code + `"}]]}`
+	markup := `{"inline_keyboard":[[{"text":"▶️ В бой!","web_app":{"url":"` + gameURL + `?room=` + code + `"}}]]}`
 	res, err := b.call("sendMessage", url.Values{
 		"chat_id":      {fmt.Sprint(chatID)},
 		"text":         {text},
@@ -497,12 +520,18 @@ func (b *Bot) Run(rooms RoomsFunc) {
 			b.offset = u.UpdateID + 1
 			switch {
 			case u.Callback != nil:
-				if b.regJoin != nil {
-					if code := roomCodeOf(u.Callback.Data); code != "" {
-						b.regJoin(u.Callback.From.ID, code)
+				if u.Callback.GameShortName != "" {
+					// Тап по нативной PLAY: открываем меню игры внутри
+					// Telegram; в комнату попадёт через «почту» или список.
+					b.answerGame(u.Callback.ID, gameURL)
+				} else {
+					if b.regJoin != nil {
+						if code := roomCodeOf(u.Callback.Data); code != "" {
+							b.regJoin(u.Callback.From.ID, code)
+						}
 					}
+					b.answerURL(u.Callback.ID, b.gameLink(u.Callback.Data))
 				}
-				b.answerURL(u.Callback.ID, b.gameLink(u.Callback.Data))
 			case u.Inline != nil:
 				b.answer(u.Inline.ID, b.inlineResults(u.Inline.Query, rooms()))
 			case u.Message != nil:
