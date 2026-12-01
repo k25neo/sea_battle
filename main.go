@@ -57,8 +57,19 @@ func newServer(m *room.Manager) http.Handler {
 		}
 		json.NewEncoder(w).Encode(m.Leaders(limit, r.URL.Query().Get("me")))
 	})
+	// Клиентский код отдаём без «неявного» кэша: браузер Telegram (Qt
+	// WebEngine) при обновлении файла на лету может закэшировать обрезанную
+	// версию навсегда; no-cache заставляет проверять актуальность (304 —
+	// копейки по трафику).
 	fileServer := http.FileServer(http.Dir("web"))
-	mux.Handle("/", fileServer)
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if path == "/" || path == "" || strings.HasSuffix(path, ".html") ||
+			strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".css") {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		fileServer.ServeHTTP(w, r)
+	}))
 
 	stripped := http.StripPrefix("/sea", mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
