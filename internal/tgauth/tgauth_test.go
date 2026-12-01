@@ -22,14 +22,33 @@ const (
 		`&hash=0bb6797250ec4b1c642c86f6748cd3d8956957c061dee3b1fa7ff0bc3813df77`
 )
 
-func TestVerifyValidInitData(t *testing.T) {
-	// maxAge=0: подпись проверяем без оглядки на возраст (вектор старый намеренно).
+func TestVerifyValidInitData(t *testing.T) { // maxAge=0: подпись проверяем без оглядки на возраст (вектор старый намеренно).
 	uid, err := VerifyInitData(testToken, validInitData, 0)
 	if err != nil {
 		t.Fatalf("корректная подпись отвергнута: %v", err)
 	}
 	if uid != 777000001 {
 		t.Fatalf("вернулся чужой id: %d", uid)
+	}
+}
+
+// VerifyUser — то же доверие, но ещё и имя из подписи: «Имя Фамилия»,
+// а здесь в векторе только first_name «Влад 🚢» (эмодзи sanitizeName позже
+// вырежет, tgauth имя не фильтрует).
+func TestVerifyUserReturnsName(t *testing.T) {
+	uid, name, err := VerifyUser(testToken, validInitData, 0)
+	if err != nil {
+		t.Fatalf("корректная подпись отвергнута: %v", err)
+	}
+	if uid != 777000001 {
+		t.Errorf("id: %d", uid)
+	}
+	if name != "Влад 🚢" {
+		t.Errorf("имя: %q", name)
+	}
+	// Подделка — пустое имя и ошибка.
+	if uid, name, err := VerifyUser(testToken, forgedInitData, 0); err == nil || name != "" || uid != 0 {
+		t.Errorf("подделка: %d %q %v", uid, name, err)
 	}
 }
 

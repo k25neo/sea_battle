@@ -24,6 +24,7 @@ type Bot struct {
 	token    string
 	apiBase  string // зеркало API; пусто — официальный адрес
 	gameName string // game_short_name из BotFather (/newgame); пусто — inline без карточек
+	username string // username бота из getMe (для t.me-ссылок на mini app)
 	http     *http.Client
 	offset   int64
 
@@ -184,13 +185,57 @@ func playButton(data string) map[string]any {
 	}}
 }
 
-// gameURLFor — куда ведёт тап: распознанный код комнаты — в комнату, нет — в игру.
-func gameURLFor(data string) string {
+// gameLink — куда ведёт тап по «Играть». Ссылка на t.me открывает игру
+// ВНУТРИ Telegram (mini app: прилагается initData — значит есть tg id и имя),
+// тогда как прямой https Telegram отдаёт системному браузеру — там игрок
+// анонимен. Без username (getMe не удалось) — откат на старый https-вариант.
+func (b *Bot) gameLink(data string) string {
 	code := strings.ToUpper(strings.TrimSpace(data))
-	if roomCodeRx.MatchString(code) {
+	if !roomCodeRx.MatchString(code) {
+		code = ""
+	}
+	b.mu.Lock()
+	uname := b.username
+	b.mu.Unlock()
+	if uname != "" {
+		if code != "" {
+			return "https://t.me/" + uname + "?startapp=" + code
+		}
+		return "https://t.me/" + uname + "?startapp"
+	}
+	if code != "" {
 		return gameURL + "?room=" + code
 	}
 	return gameURL
+}
+
+// getMe узнаёт username бота — нужен для t.me-ссылок на мини-приложение.
+func (b *Bot) getMe() error {
+	res, err := b.call("getMe", url.Values{})
+	if err != nil {
+		return err
+	}
+	var u struct {
+		Username string `json:"username"`
+	}
+	if err := json.Unmarshal(res, &u); err != nil || u.Username == "" {
+		return fmt.Errorf("getMe без username")
+	}
+	b.mu.Lock()
+	b.username = u.Username
+	b.mu.Unlock()
+	log.Printf("tgbot: @%s, ссылки на игру — через t.me", u.Username)
+	return nil
+}
+
+// setMenuButton ставит «⚓️ Играть» в личку бота: это и удобный вход, и
+// привязка мини-приложения к боту — с ней deep-ссылки t.me/bot?startapp=…
+// открывают игру, а не пустой чат.
+func (b *Bot) setMenuButton() {
+	btn := `{"type":"web_app","text":"⚓️ Играть","web_app":{"url":"` + gameURL + `"}}`
+	if _, err := b.call("setChatMenuButton", url.Values{"menu_button": {btn}}); err != nil {
+		log.Printf("tgbot: меню-кнопка не установлена: %v", err)
+	}
 }
 
 // inlineResults решает, что увидит пользователь, набрав @бот <query>.
@@ -401,6 +446,10 @@ func (b *Bot) answer(inlineID string, results []map[string]any) {
 
 // Run крутится до остановки процесса: опрашивает Telegram и раздаёт карточки.
 func (b *Bot) Run(rooms RoomsFunc) {
+	if err := b.getMe(); err != nil {
+		log.Printf("tgbot: %v — ссылки будут вести на https вместо t.me", err)
+	}
+	b.setMenuButton()
 	for {
 		res, err := b.call("getUpdates", url.Values{
 			"offset":          {fmt.Sprint(b.offset)},
@@ -422,7 +471,7 @@ func (b *Bot) Run(rooms RoomsFunc) {
 			b.offset = u.UpdateID + 1
 			switch {
 			case u.Callback != nil:
-				b.answerURL(u.Callback.ID, gameURLFor(u.Callback.Data))
+				b.answerURL(u.Callback.ID, b.gameLink(u.Callback.Data))
 			case u.Inline != nil:
 				b.answer(u.Inline.ID, b.inlineResults(u.Inline.Query, rooms()))
 			case u.Message != nil:

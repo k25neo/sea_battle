@@ -75,10 +75,44 @@ func VerifyInitData(botToken, initData string, maxAge time.Duration) (int64, err
 	}
 
 	var user struct {
-		ID int64 `json:"id"`
+		ID        int64  `json:"id"`
+		FirstName string `json:"first_name"`
+		LastName  string `json:"last_name"`
+		Username  string `json:"username"`
 	}
 	if err := json.Unmarshal([]byte(q.Get("user")), &user); err != nil || user.ID == 0 {
 		return 0, errors.New("в initData нет корректного user.id")
 	}
 	return user.ID, nil
+}
+
+// VerifyUser проверяет initData и возвращает id + имя автора подписи
+// («Имя Фамилия», иначе @username). Имя из подписи достовернее того, что
+// прислал клиент: его нельзя подделать и оно не теряется из-за кривого SDK.
+func VerifyUser(botToken, initData string, maxAge time.Duration) (int64, string, error) {
+	if botToken == "" {
+		return 0, "", errors.New("токен бота не задан")
+	}
+	q, err := url.ParseQuery(initData)
+	if err != nil {
+		return 0, "", err
+	}
+	var user struct {
+		ID        int64  `json:"id"`
+		FirstName string `json:"first_name"`
+		LastName  string `json:"last_name"`
+		Username  string `json:"username"`
+	}
+	if err := json.Unmarshal([]byte(q.Get("user")), &user); err != nil || user.ID == 0 {
+		return 0, "", errors.New("в initData нет корректного user.id")
+	}
+	id, err := VerifyInitData(botToken, initData, maxAge)
+	if err != nil {
+		return 0, "", err
+	}
+	name := strings.TrimSpace(user.FirstName + " " + user.LastName)
+	if name == "" {
+		name = user.Username
+	}
+	return id, name, nil
 }

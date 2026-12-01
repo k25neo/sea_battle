@@ -578,20 +578,21 @@ const tgAuthMaxAge = 24 * time.Hour
 // identify определяет личность вошедшего. Telegram user id принимается
 // только по проверенной подписи initData (если задан токен бота);
 // заявление клиента без проверки принимается лишь в режиме без токена.
-func (m *Manager) identify(vkID, declaredTgID int64, tgInit, guestID string) (int64, int64, string) {
+func (m *Manager) identify(vkID, declaredTgID int64, tgInit, guestID string) (int64, int64, string, string) {
 	tgID := int64(0)
+	tgName := ""
 	switch {
 	case m.tgToken != "" && tgInit != "":
-		uid, err := tgauth.VerifyInitData(m.tgToken, tgInit, tgAuthMaxAge)
+		uid, name, err := tgauth.VerifyUser(m.tgToken, tgInit, tgAuthMaxAge)
 		if err != nil {
 			log.Printf("tgauth: отверг initData (%v), игрок остался без tg id", err)
 		} else {
-			tgID = uid
+			tgID, tgName = uid, name
 		}
 	case m.tgToken == "":
 		tgID = declaredTgID
 	}
-	return vkID, tgID, guestID
+	return vkID, tgID, tgName, guestID
 }
 
 // NewManager создаёт пустой менеджер комнат.
@@ -607,6 +608,9 @@ func (m *Manager) SetStore(s *store.Store) { m.store = s }
 func (m *Manager) ensureProfile(c *Client, name string) string {
 	if m.store == nil || (c.vkID == 0 && c.tgID == 0 && c.guestID == "") {
 		return ""
+	}
+	if c.tgName != "" {
+		name = sanitizeName(c.tgName)
 	}
 	pid, err := m.store.EnsureProfile(c.vkID, c.tgID, c.guestID, name)
 	if err != nil {

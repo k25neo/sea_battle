@@ -51,12 +51,25 @@ func TestInlineResults(t *testing.T) {
 	}
 }
 
-func TestGameURLFor(t *testing.T) {
-	if u := gameURLFor("abc23"); u != gameURL+"?room=ABC23" {
+func TestGameLink(t *testing.T) {
+	// С известным username — t.me-ссылка (открывает игру внутри Telegram).
+	tg := New("t", "", "")
+	tg.username = "SeaBattle74Bot"
+	if u := tg.gameLink("abc23"); u != "https://t.me/SeaBattle74Bot?startapp=ABC23" {
 		t.Errorf("по коду: %s", u)
 	}
 	for _, junk := range []string{"", "PLAY", "sea_battle", "абв"} {
-		if u := gameURLFor(junk); u != gameURL {
+		if u := tg.gameLink(junk); u != "https://t.me/SeaBattle74Bot?startapp" {
+			t.Errorf("data=%q: %s, ждал ссылку без кода", junk, u)
+		}
+	}
+	// Без username (getMe не прошёл) — старый поведение: прямой https.
+	plain := New("t", "", "")
+	if u := plain.gameLink("abc23"); u != gameURL+"?room=ABC23" {
+		t.Errorf("откат по коду: %s", u)
+	}
+	for _, junk := range []string{"", "PLAY", "абв"} {
+		if u := plain.gameLink(junk); u != gameURL {
 			t.Errorf("data=%q: %s, ждал общий URL", junk, u)
 		}
 	}

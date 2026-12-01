@@ -628,21 +628,21 @@ func TestIdentifyTelegramTrust(t *testing.T) {
 	m := NewManager()
 
 	// Без токена declaration-режим: верим заявленному tgId (разработка).
-	_, tg, _ := m.identify(0, 4242, "", "guest-1")
+	_, tg, _, _ := m.identify(0, 4242, "", "guest-1")
 	if tg != 4242 {
 		t.Fatalf("без токена ждали доверия заявленному id, получили %d", tg)
 	}
 
 	// С токеном заявление без подписи не значит ничего.
 	m.SetTGToken("1:FAKE")
-	_, tg, _ = m.identify(0, 4242, "", "guest-1")
+	_, tg, _, _ = m.identify(0, 4242, "", "guest-1")
 	if tg != 0 {
 		t.Fatalf("с токеном заявление без initData должно игнорироваться, получили %d", tg)
 	}
 
 	// Подпись, которой не существует, тоже отвергается — игрок без tg id,
 	// но vk id при этом остаётся при нём.
-	vk, tg, _ := m.identify(999, 4242, "user=%7B%22id%22%3A1%7D&hash=deadbeef", "guest-1")
+	vk, tg, _, _ := m.identify(999, 4242, "user=%7B%22id%22%3A1%7D&hash=deadbeef", "guest-1")
 	if tg != 0 || vk != 999 {
 		t.Fatalf("с битой подписью ждали vk=999 tg=0, получили vk=%d tg=%d", vk, tg)
 	}
