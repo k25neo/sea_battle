@@ -25,6 +25,22 @@ type joinMsg struct {
 	GuestID string `json:"guestId,omitempty"`
 }
 
+// pendingMsg — запрос страницы игры внутри Telegram: «для меня есть комната?»
+// (тап по «Играть» бот запомнил по tg id, а донести код ссылкой не вышло).
+type pendingMsg struct {
+	Type    string `json:"type"` // pending
+	VkID    int64  `json:"vkId,omitempty"`
+	TgID    int64  `json:"tgId,omitempty"`
+	TgInit  string `json:"tgInit,omitempty"`
+	GuestID string `json:"guestId,omitempty"`
+}
+
+// pendingOut — ответ на pending: код комнаты или пусто (приглашений нет).
+type pendingOut struct {
+	Type string `json:"type"` // pending
+	Code string `json:"code"`
+}
+
 type placeMsg struct {
 	Type  string        `json:"type"` // place
 	Fleet [][]game.Cell `json:"fleet"`

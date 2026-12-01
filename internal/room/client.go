@@ -157,6 +157,17 @@ func (c *Client) handle(m *Manager, data []byte) {
 		c.sendJSON(openRoomsMsg{Type: "rooms", Open: m.OpenRooms(r.code)})
 		r.announceOpponents()
 
+	case "pending":
+		if c.room != nil {
+			return
+		}
+		var msg pendingMsg
+		if err := json.Unmarshal(data, &msg); err != nil {
+			return
+		}
+		c.vkID, c.tgID, c.tgName, c.guestID = m.identify(msg.VkID, msg.TgID, msg.TgInit, msg.GuestID)
+		c.sendJSON(pendingOut{Type: "pending", Code: m.TakePendingJoin(c.tgID)})
+
 	case "list":
 		if c.room == nil {
 			return

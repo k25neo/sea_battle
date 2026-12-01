@@ -31,6 +31,7 @@ type Bot struct {
 	createRoom func(chatID int64) string // завести комнату от имени группы, вернуть код
 	roomOpen   func(code string) bool
 	statsFn    func(chatID, tgID int64) string // текст топа группы для /rating
+	regJoin    func(tgID int64, code string)   // «тапнул Игрок N — жди его в комнате»
 
 	mu    sync.Mutex
 	cards map[string]cardRef // код комнаты -> posted invite (для правок)
@@ -62,6 +63,10 @@ func (b *Bot) SetOps(create func(chatID int64) string, open func(string) bool) {
 
 // SetStats подключает формирование рейтинга группы для /rating.
 func (b *Bot) SetStats(fn func(chatID, tgID int64) string) { b.statsFn = fn }
+
+// SetRegJoin подключает запись «этот tg id тапнул invoke в комнату»: код
+// дойдёт до игры по запросу страницы, а не через ссылку.
+func (b *Bot) SetRegJoin(fn func(tgID int64, code string)) { b.regJoin = fn }
 
 func (b *Bot) call(method string, form url.Values) (json.RawMessage, error) {
 	u := fmt.Sprintf("%s/bot%s/%s", b.apiBase, b.token, method)
@@ -113,10 +118,15 @@ type update struct {
 }
 
 // callback — нажатие кнопки «Играть» на карточке игры: data несёт код
-// комнаты, answerCallbackQuery(url) открывает игру прямо в ней.
+// комнаты. Ответ answerCallbackQuery(url) открывает игру внутри Telegram,
+// а код мы попутно записываем «в запас»: страница игры запросит его по tg id
+// (startapp-параметры ботам с играми-мини-приложениями не всегда доступны).
 type callback struct {
 	ID   string `json:"id"`
 	Data string `json:"data"`
+	From struct {
+		ID int64 `json:"id"`
+	} `json:"from"`
 }
 
 type msgUpdate struct {
@@ -185,28 +195,42 @@ func playButton(data string) map[string]any {
 	}}
 }
 
-// gameLink — куда ведёт тап по «Играть». Ссылка на t.me открывает игру
-// ВНУТРИ Telegram (mini app: прилагается initData — значит есть tg id и имя),
-// тогда как прямой https Telegram отдаёт системному браузеру — там игрок
-// анонимен. Без username (getMe не удалось) — откат на старый https-вариант.
+// gameLink — куда ведёт тап по «Играть». Ссылка t.me/<bot>?game=<short_name>
+// открывает игру ВНУТРИ Telegram (initData прилагается — есть tg id и имя);
+// код комнаты при этом теряется, но его сервер уже запомнил по tg id
+// (regJoin) и отдаст странице игры. Прямой https Telegram отдаёт системному
+// браузеру — там игрок анонимен, это только крайний откат.
 func (b *Bot) gameLink(data string) string {
-	code := strings.ToUpper(strings.TrimSpace(data))
-	if !roomCodeRx.MatchString(code) {
-		code = ""
-	}
 	b.mu.Lock()
 	uname := b.username
 	b.mu.Unlock()
 	if uname != "" {
+		if b.gameName != "" {
+			return "https://t.me/" + uname + "?game=" + b.gameName
+		}
+		code := strings.ToUpper(strings.TrimSpace(data))
+		if !roomCodeRx.MatchString(code) {
+			code = ""
+		}
 		if code != "" {
 			return "https://t.me/" + uname + "?startapp=" + code
 		}
 		return "https://t.me/" + uname + "?startapp"
 	}
-	if code != "" {
+	code := strings.ToUpper(strings.TrimSpace(data))
+	if roomCodeRx.MatchString(code) {
 		return gameURL + "?room=" + code
 	}
 	return gameURL
+}
+
+// roomCodeOf — распознанный код комнаты из data кнопки (иначе пусто).
+func roomCodeOf(data string) string {
+	code := strings.ToUpper(strings.TrimSpace(data))
+	if roomCodeRx.MatchString(code) {
+		return code
+	}
+	return ""
 }
 
 // getMe узнаёт username бота — нужен для t.me-ссылок на мини-приложение.
@@ -300,10 +324,12 @@ func (b *Bot) sendGameCard(chatID int64, code string) {
 // answerURL отвечает на тап по кнопке «Играть»: Telegram откроет ссылку
 // во встроенном браузере (для callback_game это и есть способ задать URL игры).
 func (b *Bot) answerURL(queryID, u string) {
-	_, _ = b.call("answerCallbackQuery", url.Values{
+	if _, err := b.call("answerCallbackQuery", url.Values{
 		"callback_query_id": {queryID},
 		"url":               {u},
-	})
+	}); err != nil {
+		log.Printf("tgbot: answerURL(%s) не прошёл: %v", u, err)
+	}
 }
 
 // commandName распознаёт «/имя[@бот] аргумент» → (имя, аргумент-в-верхний-регистр).
@@ -471,6 +497,11 @@ func (b *Bot) Run(rooms RoomsFunc) {
 			b.offset = u.UpdateID + 1
 			switch {
 			case u.Callback != nil:
+				if b.regJoin != nil {
+					if code := roomCodeOf(u.Callback.Data); code != "" {
+						b.regJoin(u.Callback.From.ID, code)
+					}
+				}
 				b.answerURL(u.Callback.ID, b.gameLink(u.Callback.Data))
 			case u.Inline != nil:
 				b.answer(u.Inline.ID, b.inlineResults(u.Inline.Query, rooms()))

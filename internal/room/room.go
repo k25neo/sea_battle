@@ -547,6 +547,9 @@ type Manager struct {
 
 	onStarted func(code string)                 // бой начался (для Telegram-карточек)
 	onClosed  func(code string, hadBattle bool) // комната удалена
+
+	pendingMu sync.Mutex            // защищает pending
+	pending   map[int64]pendingJoin // tg id -> ждущий вызов (см. pending.go)
 }
 
 // SetOnStarted/SetOnClosed — подписки Telegram-бота на жизнь комнат:
@@ -815,6 +818,7 @@ func (m *Manager) StartJanitor() {
 			for _, code := range m.sweepGhosts() {
 				m.remove(code)
 			}
+			m.SweepPending()
 		}
 	}()
 }

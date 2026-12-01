@@ -106,6 +106,7 @@ func main() {
 		// Вызов /seabattle в группе: бот заводит комнату от имени чата
 		// (её партии попадут в статистику группы) и следит за её судьбой.
 		b.SetOps(func(chatID int64) string { return m.CreateInChat(chatID).Code() }, m.RoomIsOpen)
+		b.SetRegJoin(m.AddPendingJoin) // тап «Играть» → код дойдёт до игры по tg id
 		m.SetOnStarted(b.NoteStarted)
 		m.SetOnClosed(b.NoteClosed)
 		m.StartJanitor() // сироты от /seabattle (никто не тапнул ссылку)

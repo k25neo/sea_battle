@@ -63,6 +63,15 @@ func TestGameLink(t *testing.T) {
 			t.Errorf("data=%q: %s, ждал ссылку без кода", junk, u)
 		}
 	}
+	// С зарегистрированной игрой — нативная game-ссылка (открывает игру
+	// внутри Telegram без привязки mini app; код доезжает по regJoin-почте).
+	game := New("t", "", "sea_battle")
+	game.username = "SeaBattle74Bot"
+	for _, data := range []string{"abc23", "", "PLAY"} {
+		if u := game.gameLink(data); u != "https://t.me/SeaBattle74Bot?game=sea_battle" {
+			t.Errorf("data=%q: %s, ждал game-ссылку", data, u)
+		}
+	}
 	// Без username (getMe не прошёл) — старый поведение: прямой https.
 	plain := New("t", "", "")
 	if u := plain.gameLink("abc23"); u != gameURL+"?room=ABC23" {

@@ -523,6 +523,14 @@ function handleMessage(msg) {
              'Эта вкладка передала управление новой. Если это были вы — просто играйте там.');
       break;
 
+    case 'pending':
+      // Ответ на «для меня есть вызов?»: есть код — идём в комнату.
+      if (phase === 'menu' && msg.code) {
+        joinViaLink = true;
+        leaveToJoin(msg.code);
+      }
+      break;
+
     case 'error':
       if (rejoinPending) {
         rejoinPending = false;
@@ -635,7 +643,8 @@ function connect(sendObj) {
   ws.onopen = () => {
     clearTimeout(connectTimer);
     // Вход в комнату — заодно паспорт: по нему сервер ведёт профиль.
-    if (sendObj.type === 'create' || sendObj.type === 'join' || sendObj.type === 'find') {
+    if (sendObj.type === 'create' || sendObj.type === 'join' ||
+        sendObj.type === 'find' || sendObj.type === 'pending') {
       Object.assign(sendObj, ident());
     }
     ws.send(JSON.stringify(sendObj));
@@ -1036,6 +1045,9 @@ if (session && session.token) {
   connect({ type: 'join', code: startParamRoom, name: playerName() });
 } else {
   showScreen('menu');
+  // Внутри Telegram без явного кода: возможно, игрок тапнул «Играть» по
+  // карточке вызова — бот запомнил этот тап, заберём приглашение по tg id.
+  if (inTG) connect({ type: 'pending' });
 }
 
 loadStats();
