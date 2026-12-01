@@ -371,6 +371,10 @@ function handleMessage(msg) {
       $('invite-link').value = location.origin + location.pathname + '?room=' + msg.code;
         // Мост может быть подложен как vk-bridge.min.js, так и хостом ВК.
       if (navigator.share || bridge() || inTG) $('btn-share').classList.remove('hidden');
+      if (inTG) { // в Telegram вызов соперника — через чат, подскажем как
+        $('tg-hint').textContent = 'Вызов в чате: набери @SeaBattle74Bot ' + msg.code;
+        $('tg-hint').classList.remove('hidden');
+      }
       if (phase !== 'battle') {
         phase = 'placement';
         fleetSent = false;

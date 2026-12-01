@@ -7,6 +7,7 @@ import (
 	"log"
 	"math/big"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -415,6 +416,8 @@ func (r *Room) handleFire(c *Client, msg fireMsg) {
 			if err == nil && wElo > 0 {
 				win.Elo, win.EloDelta = wElo, wDelta
 				lose.Elo, lose.EloDelta = lElo, lDelta
+				r.m.reportTGScore(shooter.pid, wElo)
+				r.m.reportTGScore(defender.pid, lElo)
 			}
 		}
 		shooter.c.sendJSON(win)
@@ -535,7 +538,22 @@ type Manager struct {
 
 	store *store.Store // профили и ЭЛО; nil — рейтинга нет (тесты, лёгкий запуск)
 
-	tgToken string // токен Telegram-бота для проверки initData; пусто — не проверять
+	tgToken string                          // токен Telegram-бота для проверки initData; пусто — не проверять
+	tgScore func(tgUserID int64, score int) // выгрузка ЭЛО в рекорды Telegram-игры
+}
+
+// SetTGScore подключает выгрузку итогового ЭЛО в таблицу рекордов Telegram.
+func (m *Manager) SetTGScore(fn func(int64, int)) { m.tgScore = fn }
+
+// reportTGScore — если у профиля telegram-идентичность, обновить его счёт
+// в нативной вкладке «Счёт» под карточкой игры.
+func (m *Manager) reportTGScore(pid string, score int) {
+	if m.tgScore == nil || !strings.HasPrefix(pid, "tg:") {
+		return
+	}
+	if id, err := strconv.ParseInt(strings.TrimPrefix(pid, "tg:"), 10, 64); err == nil {
+		go m.tgScore(id, score)
+	}
 }
 
 // SetTGToken включает проверку подписи initData Telegram Mini Apps.

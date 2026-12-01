@@ -16,6 +16,7 @@ import (
 
 	"seabattle/internal/room"
 	"seabattle/internal/store"
+	"seabattle/internal/tgbot"
 )
 
 var upgrader = websocket.Upgrader{
@@ -75,12 +76,26 @@ func main() {
 	dbPath := flag.String("db", "seabattle.db", "база профилей и рейтинга (пусто — без рейтинга)")
 	tgToken := flag.String("tg-token", os.Getenv("TELEGRAM_BOT_TOKEN"),
 		"токен Telegram-бота для проверки initData (пусто — не проверять)")
+	tgAPI := flag.String("tg-api", os.Getenv("TG_API_BASE"),
+		"адрес Bot API (по умолчанию официальный; для РФ — зеркало, напр. Cloudflare Worker)")
+	tgGame := flag.String("tg-game", os.Getenv("TG_GAME_SHORT_NAME"),
+		"game_short_name из BotFather для карточек игры и рекордов (пусто — без карточек)")
 	flag.Parse()
 
 	m := room.NewManager()
 	if *tgToken != "" {
 		m.SetTGToken(*tgToken)
 		log.Printf("Telegram: проверяю подпись initData (бот-токен задан)")
+		b := tgbot.New(*tgToken, *tgAPI, *tgGame)
+		m.SetTGScore(b.SetScore)
+		go b.Run(func() []tgbot.RoomBrief {
+			rooms := m.OpenRooms("")
+			out := make([]tgbot.RoomBrief, 0, len(rooms))
+			for _, r := range rooms {
+				out = append(out, tgbot.RoomBrief{Code: r.Code, Host: r.Host})
+			}
+			return out
+		})
 	}
 	if *dbPath != "" {
 		st, err := store.Open(*dbPath)
