@@ -10,6 +10,8 @@ type createMsg struct {
 	Type    string `json:"type"` // create
 	Name    string `json:"name"`
 	VkID    int64  `json:"vkId,omitempty"`    // из VKWebAppGetUserInfo, 0 — вне ВК
+	TgID    int64  `json:"tgId,omitempty"`    // из Telegram Mini App, 0 — вне Telegram
+	TgInit  string `json:"tgInit,omitempty"`  // initData: подпись Telegram для проверки сервером
 	GuestID string `json:"guestId,omitempty"` // постоянный id гостя (localStorage)
 }
 
@@ -18,6 +20,8 @@ type joinMsg struct {
 	Code    string `json:"code"`
 	Name    string `json:"name"`
 	VkID    int64  `json:"vkId,omitempty"`
+	TgID    int64  `json:"tgId,omitempty"`
+	TgInit  string `json:"tgInit,omitempty"`
 	GuestID string `json:"guestId,omitempty"`
 }
 

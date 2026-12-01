@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log"
 	"math/big"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"seabattle/internal/game"
 	"seabattle/internal/store"
+	"seabattle/internal/tgauth"
 )
 
 const (
@@ -532,6 +534,34 @@ type Manager struct {
 	gamesFinished atomic.Int64 // партии, доигранные до победы
 
 	store *store.Store // профили и ЭЛО; nil — рейтинга нет (тесты, лёгкий запуск)
+
+	tgToken string // токен Telegram-бота для проверки initData; пусто — не проверять
+}
+
+// SetTGToken включает проверку подписи initData Telegram Mini Apps.
+func (m *Manager) SetTGToken(token string) { m.tgToken = token }
+
+// tgAuthMaxAge — initData переживает перезагрузку вкладки внутри Telegram,
+// поэтому свежая подпись не обязательна: принимаем сутки.
+const tgAuthMaxAge = 24 * time.Hour
+
+// identify определяет личность вошедшего. Telegram user id принимается
+// только по проверенной подписи initData (если задан токен бота);
+// заявление клиента без проверки принимается лишь в режиме без токена.
+func (m *Manager) identify(vkID, declaredTgID int64, tgInit, guestID string) (int64, int64, string) {
+	tgID := int64(0)
+	switch {
+	case m.tgToken != "" && tgInit != "":
+		uid, err := tgauth.VerifyInitData(m.tgToken, tgInit, tgAuthMaxAge)
+		if err != nil {
+			log.Printf("tgauth: отверг initData (%v), игрок остался без tg id", err)
+		} else {
+			tgID = uid
+		}
+	case m.tgToken == "":
+		tgID = declaredTgID
+	}
+	return vkID, tgID, guestID
 }
 
 // NewManager создаёт пустой менеджер комнат.
@@ -545,10 +575,10 @@ func (m *Manager) SetStore(s *store.Store) { m.store = s }
 // ensureProfile регистрирует вошедшего игрока; ошибки хранилища не должны
 // ломать игру — игрок просто останется без рейтинга.
 func (m *Manager) ensureProfile(c *Client, name string) string {
-	if m.store == nil || (c.vkID == 0 && c.guestID == "") {
+	if m.store == nil || (c.vkID == 0 && c.tgID == 0 && c.guestID == "") {
 		return ""
 	}
-	pid, err := m.store.EnsureProfile(c.vkID, c.guestID, name)
+	pid, err := m.store.EnsureProfile(c.vkID, c.tgID, c.guestID, name)
 	if err != nil {
 		return ""
 	}

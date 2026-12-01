@@ -22,10 +22,12 @@ function saveSession(s) {
   else sessionStorage.removeItem(SS_KEY);
 }
 
-// Личность игрока для профилей и рейтинга: VK ID в кадре ВК, иначе
-// постоянный «гостевой» id в localStorage (тот же браузер = тот же игрок).
+// Личность игрока для профилей и рейтинга: VK ID в кадре ВК, Telegram user
+// id в Mini App, иначе постоянный «гостевой» id в localStorage
+// (тот же браузер = тот же игрок).
 const GUEST_KEY = '***';
 let vkUserID = 0;
+let tgUserID = 0;
 function guestID() {
   try {
     let g = localStorage.getItem(GUEST_KEY);
@@ -37,8 +39,19 @@ function guestID() {
     return g;
   } catch (e) { return ''; }
 }
-function ident() { return { vkId: vkUserID || 0, guestId: guestID() }; }
-function profileID() { return vkUserID ? 'vk:' + vkUserID : (guestID() ? 'g:' + guestID() : ''); }
+function ident() {
+  return {
+    vkId: vkUserID || 0,
+    tgId: tgUserID || 0,
+    tgInit: inTG && tgApp() ? tgApp().initData || '' : '', // подпись для проверки сервером
+    guestId: guestID(),
+  };
+}
+function profileID() {
+  return vkUserID ? 'vk:' + vkUserID
+    : tgUserID ? 'tg:' + tgUserID
+    : (guestID() ? 'g:' + guestID() : '');
+}
 
 let reconnectAttempts = 0;
 let reconnectTimer = null;
@@ -357,7 +370,7 @@ function handleMessage(msg) {
       // Ссылка-приглашение для соперника.
       $('invite-link').value = location.origin + location.pathname + '?room=' + msg.code;
         // Мост может быть подложен как vk-bridge.min.js, так и хостом ВК.
-      if (navigator.share || bridge()) $('btn-share').classList.remove('hidden');
+      if (navigator.share || bridge() || inTG) $('btn-share').classList.remove('hidden');
       if (phase !== 'battle') {
         phase = 'placement';
         fleetSent = false;
@@ -681,6 +694,13 @@ $('btn-copy').onclick = async () => {
 $('btn-share').onclick = async () => {
   const link = $('invite-link').value;
   const code = (session && session.code) || $('room-code').textContent;
+  if (inTG) {
+    // В Telegram нет системного шаринга — открываем окно «Переслать…»
+    const app = tgApp();
+    app.openTelegramLink('https://t.me/share/url?url=' + encodeURIComponent(link) +
+      '&text=' + encodeURIComponent('Морской бой, код комнаты ' + code + '. Заходи:'));
+    return;
+  }
   if (inVK) {
     vk("VKWebAppShare", { link }); // системный шаринг внутри ВК
     return;
@@ -918,6 +938,39 @@ async function initVK() {
   return true;
 }
 
+// ---------- Telegram Mini Apps ----------
+// Вне Telegram скрипт telegram-web-app.js безвреден: window.Telegram.WebApp
+// есть только внутри клиентского WebView, иначе просто играем как в браузере.
+
+let inTG = false;
+let startParamRoom = ''; // код комнаты из deep-ссылки t.me/bot?startapp=КОД
+
+function tgApp() {
+  const a = window.Telegram && window.Telegram.WebApp;
+  return a && a.initDataUnsafe ? a : null;
+}
+
+// initDataUnsafe доступен синхронно сразу после загрузки скрипта — важно
+// вызвать до первого connect(), чтобы tgId попал в create/join-сообщение.
+function initTG() {
+  const app = tgApp();
+  if (!app) return false;
+  inTG = true;
+  try { app.ready(); app.expand(); } catch (e) {}
+  try {
+    app.setHeaderColor && app.setHeaderColor('#0b1626');
+    app.setBackgroundColor && app.setBackgroundColor('#0b1626');
+  } catch (e) {}
+  const user = app.initDataUnsafe.user;
+  if (user && user.id) tgUserID = user.id; // профиль и рейтинг — за tg id
+  const name = user && (user.first_name || user.username);
+  if (name && !$('name-input').value) $('name-input').value = name;
+  const sp = String(app.initDataUnsafe.start_param || '')
+    .toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (sp.length === 5) startParamRoom = sp; // 5 букв — формат кода комнаты
+  return true;
+}
+
 // ---------- Статистика сервера ----------
 
 async function loadStats() {
@@ -940,13 +993,17 @@ buildBoard($('enemy-board'), true);
 showScreen('menu');
 
 // Если вкладка пережила перезагрузку (телефон «выбросил» страницу) —
-// сразу пробуем вернуться в комнату. Если открыта ссылка-приглашение —
-// гость входит в комнату автоматически.
+// сразу пробуем вернуться в комнату. Если открыта ссылка-приглашение или
+// deep-ссылка бота (?startapp=КОД) — гость входит автоматически.
+initTG(); // синхронно: tgId и startparam нужны до первого connect
 if (session && session.token) {
   connect({ type: 'rejoin', token: session.token });
 } else if (inviteCode) {
   joinViaLink = true;
   connect({ type: 'join', code: inviteCode, name: 'Игрок' });
+} else if (startParamRoom) {
+  joinViaLink = true;
+  connect({ type: 'join', code: startParamRoom, name: 'Игрок' });
 } else {
   showScreen('menu');
 }

@@ -19,23 +19,23 @@ func TestEnsureProfileAndMerge(t *testing.T) {
 	s := newTestStore(t)
 
 	// Гость без ВК.
-	pid, err := s.EnsureProfile(0, "abc-123", "Гость")
+	pid, err := s.EnsureProfile(0, 0, "abc-123", "Гость")
 	if err != nil || pid != "g:abc-123" {
 		t.Fatalf("гостевой профиль: %q %v", pid, err)
 	}
 	// Мусорный guestID — аноним, без записи.
-	if pid, _ := s.EnsureProfile(0, "мусор/со\\slashes", "Х"); pid != "" {
+	if pid, _ := s.EnsureProfile(0, 0, "мусор/со\\slashes", "Х"); pid != "" {
 		t.Errorf("мусорный guestID должен давать пустой профиль, получено %q", pid)
 	}
 
 	// Одна победа под гостевым id.
-	s.EnsureProfile(777, "", "ВК-парень")
+	s.EnsureProfile(777, 0, "", "ВК-парень")
 	if w, _, _, _, err := s.RecordGame("g:abc-123", "vk:777"); err != nil || w == 0 {
 		t.Fatalf("партия не записана: %v", err)
 	}
 
 	// Тот же человек зашёл под VK ID — партии переехали на vk-профиль.
-	pid, err = s.EnsureProfile(42, "abc-123", "Владимир")
+	pid, err = s.EnsureProfile(42, 0, "abc-123", "Владимир")
 	if err != nil || pid != "vk:42" {
 		t.Fatalf("vk-профиль: %q %v", pid, err)
 	}
@@ -55,10 +55,41 @@ func TestEnsureProfileAndMerge(t *testing.T) {
 	}
 }
 
+func TestTelegramProfileAndMerge(t *testing.T) {
+	s := newTestStore(t)
+
+	// Гость играет одну партию.
+	if _, err := s.EnsureProfile(0, 0, "tg-guest-1", "Гость"); err != nil {
+		t.Fatal(err)
+	}
+	s.EnsureProfile(999, 0, "", "Соперник")
+	if w, _, _, _, err := s.RecordGame("g:tg-guest-1", "vk:999"); err != nil || w == 0 {
+		t.Fatalf("партия не записана: %v", err)
+	}
+
+	// Заходил из Telegram — профиль tg:<id>, гостевой прогресс переехал.
+	pid, err := s.EnsureProfile(0, 12345, "tg-guest-1", "Телега-парень")
+	if err != nil || pid != "tg:12345" {
+		t.Fatalf("tg-профиль: %q %v", pid, err)
+	}
+	_, me, _, err := s.Leaders(10, "tg:12345", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if me == nil || me.Games != 1 || me.Wins != 1 {
+		t.Fatalf("гостевой прогресс не переехал в tg-профиль: %+v", me)
+	}
+
+	// VK приоритетнее Telegram: тот же человек живёт под vk-профилем.
+	if pid, _ := s.EnsureProfile(55, 12345, "", "Оба моста"); pid != "vk:55" {
+		t.Fatalf("ожидался vk:55, получено %q", pid)
+	}
+}
+
 func TestEloMovesSensibly(t *testing.T) {
 	s := newTestStore(t)
-	s.EnsureProfile(1, "", "A")
-	s.EnsureProfile(2, "", "B")
+	s.EnsureProfile(1, 0, "", "A")
+	s.EnsureProfile(2, 0, "", "B")
 
 	// Равные на старте: победа +20 (K=40 первые 10 партий).
 	wElo, wD, lElo, lD, err := s.RecordGame("vk:1", "vk:2")
@@ -91,7 +122,7 @@ func TestLeadersOrderAndThreshold(t *testing.T) {
 	s := newTestStore(t)
 	names := map[int]string{1: "Чемп", 2: "Середняк", 3: "Однопартиец", 9: "Новичок"}
 	for _, id := range []int{1, 2, 3, 9} {
-		if _, err := s.EnsureProfile(int64(id), "", names[id]); err != nil {
+		if _, err := s.EnsureProfile(int64(id), 0, "", names[id]); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -30,6 +31,12 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// Старые базы созданы до Telegram-профилей: добавляем колонку tg_id.
+	if _, err := db.Exec(`ALTER TABLE players ADD COLUMN tg_id INTEGER NOT NULL DEFAULT 0`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
 }
 
@@ -37,9 +44,10 @@ func (s *Store) Close() error { return s.db.Close() }
 
 const schema = `
 CREATE TABLE IF NOT EXISTS players (
-	id         TEXT PRIMARY KEY,   -- "vk:123…" или "g:<uuid>"
+	id         TEXT PRIMARY KEY,   -- "vk:123…", "tg:123…" или "g:<uuid>"
 	name       TEXT NOT NULL,
 	vk_id      INTEGER NOT NULL DEFAULT 0,
+	tg_id      INTEGER NOT NULL DEFAULT 0,
 	elo        INTEGER NOT NULL DEFAULT 1500,
 	games      INTEGER NOT NULL DEFAULT 0,
 	wins       INTEGER NOT NULL DEFAULT 0,
@@ -67,13 +75,17 @@ var guestIDRx = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // EnsureProfile регистрирует/обновляет игрока и возвращает id его профиля.
 // Имя обновляется при каждом входе (в ВК его могут сменить). Если гостевой
-// профиль с партиями заходит под VK ID — статистика переезжает на VK-профиль
-// («привязка»), пока тот пуст.
-func (s *Store) EnsureProfile(vkID int64, guestID, name string) (string, error) {
-	if vkID == 0 && !guestIDRx.MatchString(guestID) {
-		return "", nil // аноним без обоих идентификаторов — не запоминаем
+// профиль с партиями заходит под VK или Telegram ID — статистика переезжает
+// на платформенный профиль («привязка»), пока тот пуст. VK приоритетнее:
+// игрок, замеченный в обеих средах, живёт под vk-профилем.
+func (s *Store) EnsureProfile(vkID, tgID int64, guestID, name string) (string, error) {
+	if vkID == 0 && tgID == 0 && !guestIDRx.MatchString(guestID) {
+		return "", nil // аноним без всех идентификаторов — не запоминаем
 	}
 	target := fmt.Sprintf("g:%s", guestID)
+	if tgID != 0 {
+		target = fmt.Sprintf("tg:%d", tgID)
+	}
 	if vkID != 0 {
 		target = fmt.Sprintf("vk:%d", vkID)
 	}
@@ -84,15 +96,15 @@ func (s *Store) EnsureProfile(vkID int64, guestID, name string) (string, error) 
 	}
 	defer tx.Rollback()
 
-	_, err = tx.Exec(`INSERT INTO players (id, name, vk_id, updated_at)
-		VALUES (?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET name=excluded.name, vk_id=excluded.vk_id, updated_at=excluded.updated_at`,
-		target, name, vkID, now)
+	_, err = tx.Exec(`INSERT INTO players (id, name, vk_id, tg_id, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, vk_id=excluded.vk_id, tg_id=excluded.tg_id, updated_at=excluded.updated_at`,
+		target, name, vkID, tgID, now)
 	if err != nil {
 		return "", err
 	}
 
-	if vkID != 0 && guestIDRx.MatchString(guestID) {
+	if (vkID != 0 || tgID != 0) && guestIDRx.MatchString(guestID) {
 		guest := "g:" + guestID
 		var ggames int
 		err := tx.QueryRow(`SELECT games FROM players WHERE id=?`, guest).Scan(&ggames)
@@ -103,8 +115,8 @@ func (s *Store) EnsureProfile(vkID int64, guestID, name string) (string, error) 
 				if _, err := tx.Exec(`DELETE FROM players WHERE id=?`, target); err != nil {
 					return "", err
 				}
-				if _, err := tx.Exec(`UPDATE players SET id=?, name=?, vk_id=?, updated_at=? WHERE id=?`,
-					target, name, vkID, now, guest); err != nil {
+				if _, err := tx.Exec(`UPDATE players SET id=?, name=?, vk_id=?, tg_id=?, updated_at=? WHERE id=?`,
+					target, name, vkID, tgID, now, guest); err != nil {
 					return "", err
 				}
 			}

@@ -73,9 +73,15 @@ func main() {
 	addr := flag.String("addr", ":8080", "адрес сервера")
 	statsPath := flag.String("stats", "stats.json", "файл счётчиков партий (пусто — не сохранять)")
 	dbPath := flag.String("db", "seabattle.db", "база профилей и рейтинга (пусто — без рейтинга)")
+	tgToken := flag.String("tg-token", os.Getenv("TELEGRAM_BOT_TOKEN"),
+		"токен Telegram-бота для проверки initData (пусто — не проверять)")
 	flag.Parse()
 
 	m := room.NewManager()
+	if *tgToken != "" {
+		m.SetTGToken(*tgToken)
+		log.Printf("Telegram: проверяю подпись initData (бот-токен задан)")
+	}
 	if *dbPath != "" {
 		st, err := store.Open(*dbPath)
 		if err != nil {
