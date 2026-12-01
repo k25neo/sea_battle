@@ -6,6 +6,7 @@ const LETTERS = 'АБВГДЕЖЗИК';
 const SS_KEY = '***'; // сессия: переживает перезагрузку вкладки
 
 let ws = null;
+let connectTimer = 0;
 let side = -1;
 let oppName = '';
 let myTurn = false;
@@ -610,7 +611,18 @@ function connect(sendObj) {
   const u = new URL('ws', location.href);
   u.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(u.href);
+  // Watchdog: браузер Telegram (особенно десктопный) умеет «тихо» не
+  // поднимать WebSocket — не даём игроку вечно смотреть на крутилку.
+  clearTimeout(connectTimer);
+  connectTimer = setTimeout(() => {
+    if (ws && ws.readyState === WebSocket.CONNECTING) {
+      giveUp('Нет связи с сервером',
+        'Браузер не может установить соединение с игровым сервером. ' +
+        'Перезагрузите страницу или откройте игру в обычном браузере.');
+    }
+  }, 8000);
   ws.onopen = () => {
+    clearTimeout(connectTimer);
     // Вход в комнату — заодно паспорт: по нему сервер ведёт профиль.
     if (sendObj.type === 'create' || sendObj.type === 'join' || sendObj.type === 'find') {
       Object.assign(sendObj, ident());
