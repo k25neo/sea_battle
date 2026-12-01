@@ -104,6 +104,14 @@ type update struct {
 	UpdateID int64        `json:"update_id"`
 	Message  *msgUpdate   `json:"message"`
 	Inline   *inlineQuery `json:"inline_query"`
+	Callback *callback    `json:"callback_query"`
+}
+
+// callback — нажатие кнопки «Играть» на карточке игры: data несёт код
+// комнаты, answerCallbackQuery(url) открывает игру прямо в ней.
+type callback struct {
+	ID   string `json:"id"`
+	Data string `json:"data"`
 }
 
 type msgUpdate struct {
@@ -155,9 +163,48 @@ func gameInvite(code string) map[string]any {
 	}
 }
 
+// gameCard — нативная карточка игры для inline: кнопка «Играть» (callback_game)
+// везёт код комнаты в data; по тапу бот откроет игру прямо в этой комнате.
+func (b *Bot) gameCard(code string) map[string]any {
+	return map[string]any{
+		"type": "game", "id": "b" + code,
+		"game_short_name": b.gameName,
+		"reply_markup":    playButton(code),
+	}
+}
+
+func playButton(data string) map[string]any {
+	return map[string]any{"inline_keyboard": [][]map[string]any{
+		{{"text": "▶️ Играть!", "callback_game": map[string]any{}, "data": data}},
+	}}
+}
+
+// gameURLFor — куда ведёт тап: распознанный код комнаты — в комнату, нет — в игру.
+func gameURLFor(data string) string {
+	code := strings.ToUpper(strings.TrimSpace(data))
+	if roomCodeRx.MatchString(code) {
+		return gameURL + "?room=" + code
+	}
+	return gameURL
+}
+
 // inlineResults решает, что увидит пользователь, набрав @бот <query>.
 func (b *Bot) inlineResults(query string, rooms []RoomBrief) []map[string]any {
 	q := strings.ToUpper(strings.TrimSpace(query))
+	if b.gameName != "" { // карточка игры красивее и ведёт тап-в-тап в комнату
+		switch {
+		case q == "":
+			out := make([]map[string]any, 0, len(rooms)+1)
+			for _, r := range rooms {
+				out = append(out, b.gameCard(r.Code))
+			}
+			return append(out, b.gameCard("PLAY")) // data обязателен (1-64 байта)
+		case roomCodeRx.MatchString(q):
+			return []map[string]any{b.gameCard(q)}
+		default:
+			return nil
+		}
+	}
 	switch {
 	case q == "":
 		out := make([]map[string]any, 0, len(rooms)+1)
@@ -185,15 +232,28 @@ func (b *Bot) inlineResults(query string, rooms []RoomBrief) []map[string]any {
 // пересланная другом/в группу карточка открывает игру прямо в комнате.
 func (b *Bot) sendGameCard(chatID int64, code string) {
 	if b.gameName != "" {
+		markup, _ := json.Marshal(playButton(code))
 		if _, err := b.call("sendGame", url.Values{
 			"chat_id":         {fmt.Sprint(chatID)},
 			"game_short_name": {b.gameName},
 			"bot_data":        {code},
+			"reply_markup":    {string(markup)},
 		}); err == nil {
 			return
+		} else {
+			log.Printf("tgbot: sendGame (%s) не вышел: %v", code, err)
 		}
 	}
 	b.SendText(chatID, fmt.Sprintf("⚔️ Комната <code>%s</code> — войти: %s?room=%s", code, gameURL, code))
+}
+
+// answerURL отвечает на тап по кнопке «Играть»: Telegram откроет ссылку
+// во встроенном браузере (для callback_game это и есть способ задать URL игры).
+func (b *Bot) answerURL(queryID, u string) {
+	_, _ = b.call("answerCallbackQuery", url.Values{
+		"callback_query_id": {queryID},
+		"url":               {u},
+	})
 }
 
 // parseSeabattle распознаёт команду вызова: /seabattle [@бот] [КОД].
@@ -327,7 +387,7 @@ func (b *Bot) Run(rooms RoomsFunc) {
 		res, err := b.call("getUpdates", url.Values{
 			"offset":          {fmt.Sprint(b.offset)},
 			"timeout":         {"25"},
-			"allowed_updates": {`["message","inline_query"]`},
+			"allowed_updates": {`["message","inline_query","callback_query"]`},
 		})
 		if err != nil {
 			log.Printf("tgbot: getUpdates: %v (повтор через 10 с)", err)
@@ -343,6 +403,8 @@ func (b *Bot) Run(rooms RoomsFunc) {
 		for _, u := range ups {
 			b.offset = u.UpdateID + 1
 			switch {
+			case u.Callback != nil:
+				b.answerURL(u.Callback.ID, gameURLFor(u.Callback.Data))
 			case u.Inline != nil:
 				b.answer(u.Inline.ID, b.inlineResults(u.Inline.Query, rooms()))
 			case u.Message != nil:

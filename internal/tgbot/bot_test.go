@@ -6,18 +6,29 @@ import (
 )
 
 func TestInlineResults(t *testing.T) {
-	b := New("t", "", "sea_battle_by_x")
+	b := New("t", "", "sea_battle")
 	rooms := []RoomBrief{{Code: "ABC23", Host: "А"}, {Code: "ZZ99K", Host: "Б"}}
 
-	// Пустой запрос — все ожидающие + общий вход.
+	// Зарегистрированная игра — нативные карточки со списком ожидающих + общий вход.
 	got := b.inlineResults("", rooms)
 	if len(got) != 3 {
 		t.Fatalf("пустой запрос: ждал 3 результата, получил %d", len(got))
 	}
+	for _, r := range got {
+		if r["type"] != "game" || r["game_short_name"] != "sea_battle" {
+			t.Fatalf("не нативная карточка: %+v", r)
+		}
+	}
+	// Тап по кнопке несёт код комнаты в data.
+	rm, _ := got[0]["reply_markup"].(map[string]any)
+	row := rm["inline_keyboard"].([][]map[string]any)[0]
+	if row[0]["data"] != "ABC23" {
+		t.Errorf("в кнопке нет кода комнаты: %+v", row[0])
+	}
 
 	// Код комнаты — точечный вызов.
 	got = b.inlineResults(" abc23 ", rooms)
-	if len(got) != 1 || got[0]["title"] != "⚔️ Морской бой — войти в комнату ABC23" {
+	if len(got) != 1 || got[0]["type"] != "game" {
 		t.Fatalf("по коду: %+v", got)
 	}
 
@@ -31,6 +42,23 @@ func TestInlineResults(t *testing.T) {
 	// Коды с I/O/0/1 в нашем алфавите не встречаются — не принимаем.
 	if got := b.inlineResults("ABIO0", rooms); got != nil {
 		t.Errorf("код с запретными буквами принят: %+v", got)
+	}
+
+	// Без зарегистрированной игры — текстовые приглашения.
+	plain := New("t", "", "")
+	if got := plain.inlineResults("ABC23", rooms); len(got) != 1 || got[0]["type"] != "article" {
+		t.Errorf("без игры ждал article: %+v", got)
+	}
+}
+
+func TestGameURLFor(t *testing.T) {
+	if u := gameURLFor("abc23"); u != gameURL+"?room=ABC23" {
+		t.Errorf("по коду: %s", u)
+	}
+	for _, junk := range []string{"", "PLAY", "sea_battle", "абв"} {
+		if u := gameURLFor(junk); u != gameURL {
+			t.Errorf("data=%q: %s, ждал общий URL", junk, u)
+		}
 	}
 }
 
