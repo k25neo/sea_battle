@@ -29,6 +29,7 @@ function saveSession(s) {
 const GUEST_KEY = '***';
 let vkUserID = 0;
 let tgUserID = 0;
+let platformUserName = ''; // имя из Telegram/VK, если узнали
 function guestID() {
   try {
     let g = localStorage.getItem(GUEST_KEY);
@@ -39,6 +40,11 @@ function guestID() {
     }
     return g;
   } catch (e) { return ''; }
+}
+// playerName — как представить игрока: имя из Telegram/VK (если зашли через
+// эти приложения), иначе введённое в поле, иначе нейтральное «Игрок».
+function playerName() {
+  return platformUserName || ($('name-input').value.trim()) || 'Игрок';
 }
 function ident() {
   return {
@@ -733,7 +739,7 @@ $('btn-share').onclick = async () => {
 };
 
 $('btn-find').onclick = () => {
-  const name = $('name-input').value.trim() || 'Игрок';
+  const name = playerName();
   quickMatch = true;
   connect({ type: 'find', name });
 };
@@ -865,7 +871,7 @@ function leaveToJoin(code) {
     try { ws.close(); } catch (e) {}
   }
   quickMatch = false;
-  connect({ type: 'join', code, name: $('name-input').value.trim() || 'Игрок' });
+  connect({ type: 'join', code, name: playerName() });
 }
 
 // ---------- Открытые комнаты на главной ----------
@@ -890,7 +896,7 @@ async function loadMenuRooms() {
     b.textContent = `${r.code} · ${r.host}`;
     b.onclick = () => {
       quickMatch = false;
-      connect({ type: 'join', code: r.code, name: $('name-input').value.trim() || 'Игрок' });
+      connect({ type: 'join', code: r.code, name: playerName() });
     };
     inner.appendChild(b);
   }
@@ -948,8 +954,9 @@ async function initVK() {
     fetch(new URL('api/vkstat', location.href).href +
           '?user=' + encodeURIComponent(me && me.first_name || 'null'));
   } catch (e) {}
-  if (me && me.first_name && !$("name-input").value) {
-    $("name-input").value = me.first_name;
+  if (me && me.first_name) {
+    platformUserName = [me.first_name, me.last_name].filter(Boolean).join(' ').trim();
+    if (!$("name-input").value) $("name-input").value = me.first_name;
   }
   return true;
 }
@@ -979,7 +986,9 @@ function initTG() {
   } catch (e) {}
   const user = app.initDataUnsafe.user;
   if (user && user.id) tgUserID = user.id; // профиль и рейтинг — за tg id
-  const name = user && (user.first_name || user.username);
+  const name = user && [user.first_name, user.last_name].filter(Boolean).join(' ').trim()
+    || (user && user.username);
+  if (name) platformUserName = name;
   if (name && !$('name-input').value) $('name-input').value = name;
   const sp = String(app.initDataUnsafe.start_param || '')
     .toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -1016,10 +1025,10 @@ if (session && session.token) {
   connect({ type: 'rejoin', token: session.token });
 } else if (inviteCode) {
   joinViaLink = true;
-  connect({ type: 'join', code: inviteCode, name: 'Игрок' });
+  connect({ type: 'join', code: inviteCode, name: playerName() });
 } else if (startParamRoom) {
   joinViaLink = true;
-  connect({ type: 'join', code: startParamRoom, name: 'Игрок' });
+  connect({ type: 'join', code: startParamRoom, name: playerName() });
 } else {
   showScreen('menu');
 }

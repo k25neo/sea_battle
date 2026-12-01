@@ -237,23 +237,44 @@ func (c *Client) handle(m *Manager, data []byte) {
 	}
 }
 
+// sanitizeName — безопасное имя: буквы (рус/англ, включая «ё»), цифры, дефис,
+// подчёркивание и одиночные пробелы (имена из Telegram бывают «Имя Фамилия»).
 func sanitizeName(name string) string {
-	out := make([]rune, 0, 16)
+	const max = 24
+	out := make([]rune, 0, max)
 	for _, r := range name {
-		if len(out) >= 16 {
+		if len(out) >= max {
 			break
 		}
 		switch {
-		case r >= 'а' && r <= 'я', r >= 'А' && r <= 'Я',
+		case r == ' ', r == '\t', r == '\u00a0':
+			// схлопываем: не больше одного пробела, не в начале и не подряд
+			if len(out) > 0 && out[len(out)-1] != ' ' {
+				out = append(out, ' ')
+			}
+		case r == 'ё' || r == 'Ё',
+			r >= 'а' && r <= 'я', r >= 'А' && r <= 'Я',
 			r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z',
 			r >= '0' && r <= '9', r == '-', r == '_':
 			out = append(out, r)
 		}
 	}
+	out = trimSpaceRunes(out)
 	if len(out) == 0 {
 		return "Игрок"
 	}
 	return string(out)
+}
+
+// trimSpaceRunes убирает ведущие/замыкающие пробелы.
+func trimSpaceRunes(r []rune) []rune {
+	for len(r) > 0 && r[0] == ' ' {
+		r = r[1:]
+	}
+	for len(r) > 0 && r[len(r)-1] == ' ' {
+		r = r[:len(r)-1]
+	}
+	return r
 }
 
 func sanitizeCode(code string) string {
