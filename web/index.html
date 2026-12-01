@@ -119,10 +119,9 @@
 
   <!-- VK Mini Apps: официальный VK Bridge (локальная копия); вне ВК безвреден -->
   <script src="vk-bridge.min.js" onerror="window.__vkScriptFailed = 1"></script>
-  <!-- Telegram Mini Apps: официальный SDK; вне Telegram не делает ничего -->
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <!-- Telegram Mini Apps: официальный скрипт; вне Telegram безвреден -->
-  <script src="https://telegram.org/js/telegram-web-app.js" onerror="window.__tgScriptFailed = 1"></script>
+  <!-- Telegram Mini Apps: официальный SDK локально — telegram.org резолвится
+       и грузится из РФ вечно, а тег синхронный: полстраницы висело на нём. -->
+  <script src="telegram-web-app.js" onerror="window.__tgScriptFailed = 1"></script>
   <script src="app.js"></script>
 </body>
 </html>
