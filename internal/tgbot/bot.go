@@ -414,7 +414,21 @@ func (b *Bot) postInvite(chatID int64, fromName, code string, join bool) {
 		"parse_mode":   {"HTML"},
 		"reply_markup": {markup},
 	})
-	if err != nil || code == "" {
+	if err != nil {
+		log.Printf("tgbot: приглашение (web_app) не ушло: %v — пробую url-кнопкой", err)
+		res, err = b.call("sendMessage", url.Values{
+			"chat_id":      {fmt.Sprint(chatID)},
+			"text":         {text},
+			"parse_mode":   {"HTML"},
+			"reply_markup": {`{"inline_keyboard":[[{"text":"▶️ В бой!","url":"` + gameURL + `?room=` + code + `"}]]}`},
+		})
+	}
+	if err != nil {
+		log.Printf("tgbot: приглашение совсем не ушло: %v", err)
+		b.SendText(chatID, "Не удалось показать кнопку входа. Прямая ссылка: "+gameURL+"?room="+code)
+		return
+	}
+	if code == "" {
 		return
 	}
 	var sent struct {
