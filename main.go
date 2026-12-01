@@ -88,6 +88,11 @@ func main() {
 		log.Printf("Telegram: проверяю подпись initData (бот-токен задан)")
 		b := tgbot.New(*tgToken, *tgAPI, *tgGame)
 		m.SetTGScore(b.SetScore)
+		// Вызов /seabattle в группе: бот заводит комнату и следит за её судьбой.
+		b.SetOps(func() string { return m.Create().Code() }, m.RoomIsOpen)
+		m.SetOnStarted(b.NoteStarted)
+		m.SetOnClosed(b.NoteClosed)
+		m.StartJanitor() // сироты от /seabattle (никто не тапнул ссылку)
 		go b.Run(func() []tgbot.RoomBrief {
 			rooms := m.OpenRooms("")
 			out := make([]tgbot.RoomBrief, 0, len(rooms))

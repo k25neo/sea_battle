@@ -49,6 +49,74 @@ func waitForWithin(t *testing.T, c *Client, typ string, timeout time.Duration) m
 	}
 }
 
+func TestRoomHooks(t *testing.T) {
+	m := NewManager()
+	type hook struct {
+		code   string
+		battle bool
+	}
+	started := make(chan string, 4)
+	closed := make(chan hook, 4)
+	m.SetOnStarted(func(code string) { started <- code })
+	m.SetOnClosed(func(code string, had bool) { closed <- hook{code, had} })
+
+	r := m.Create()
+	a, b := testClient(), testClient()
+	r.addPlayer(a, "A")
+	r.addPlayer(b, "B")
+	r.handlePlace(a, placeMsg{Fleet: testFleet()})
+	r.handlePlace(b, placeMsg{Fleet: testFleet()})
+	waitFor(t, a, "start")
+
+	select {
+	case code := <-started:
+		if code != r.Code() {
+			t.Fatalf("onStarted: код %s, ждал %s", code, r.Code())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("onStarted не вызван после старта боя")
+	}
+
+	m.remove(r.Code())
+	select {
+	case h := <-closed:
+		if h.code != r.Code() || !h.battle {
+			t.Fatalf("onClosed: %+v, ждал бой=%s/true", h, r.Code())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("onClosed не вызван после remove")
+	}
+}
+
+func TestGhostRoomsSwept(t *testing.T) {
+	m := NewManager()
+	ghost := m.Create() // бот создал по /seabattle, по ссылке никто не тапнул
+	if !m.RoomIsOpen(ghost.Code()) {
+		t.Fatal("свежая пустая комната должна принимать вход")
+	}
+	live := m.Create()
+	live.createdAt = time.Now().Add(-2 * lobbyTTL)
+	if m.RoomIsOpen(live.Code()) {
+		t.Fatal("просроченная пустышка не должна считаться открытой")
+	}
+	ghost.createdAt = time.Now().Add(-2 * lobbyTTL)
+	dead := m.sweepGhosts()
+	if len(dead) != 2 {
+		t.Fatalf("sweepGhosts: %v, ждал обе пустышки", dead)
+	}
+	for _, c := range dead {
+		m.remove(c)
+	}
+
+	// Комната с зашедшим игроком — не призрак, даже старше TTL.
+	full := m.Create()
+	full.createdAt = time.Now().Add(-2 * lobbyTTL)
+	full.addPlayer(testClient(), "A")
+	if got := m.sweepGhosts(); len(got) != 0 {
+		t.Fatalf("sweepGhosts тронул комнату с игроком: %v", got)
+	}
+}
+
 func TestFindMatchmaking(t *testing.T) {
 	m := NewManager()
 
@@ -189,7 +257,13 @@ func TestTurnTimerPassesTurn(t *testing.T) {
 	if tb["youTurn"] != true {
 		t.Errorf("Б: ход должен был прийти, получено %v", tb)
 	}
+	// Гасим часы под замком и выходим из statePlaying: иначе таймер,
+	// уже сработавший in-flight, перезапустится и будет читать turnTime
+	// после того, как тест вернёт ему старые 30 с (data race).
+	r.mu.Lock()
+	r.state = stateFinished
 	r.stopTimers()
+	r.mu.Unlock()
 }
 
 func TestRematchResetsRoom(t *testing.T) {

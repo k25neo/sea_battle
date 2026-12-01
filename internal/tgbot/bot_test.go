@@ -34,6 +34,29 @@ func TestInlineResults(t *testing.T) {
 	}
 }
 
+func TestParseSeabattle(t *testing.T) {
+	cases := []struct {
+		text string
+		ok   bool
+		arg  string
+	}{
+		{"/seabattle", true, ""},
+		{"/seabattle abc23", true, "ABC23"},
+		{"/SeaBattle@SeaBattle74Bot", true, ""}, // форма /команда@имя_бота
+		{"/seabattle@seabattle74bot ZZ99K", true, "ZZ99K"},
+		{"/start", false, ""},
+		{"привет", false, ""},
+		{"", false, ""},
+		{"/seabattlex", false, ""},
+	}
+	for _, c := range cases {
+		ok, arg := parseSeabattle(c.text)
+		if ok != c.ok || arg != c.arg {
+			t.Errorf("parseSeabattle(%q) = %v,%q; ждал %v,%q", c.text, ok, arg, c.ok, c.arg)
+		}
+	}
+}
+
 func TestGameInviteCarriesCode(t *testing.T) {
 	res := gameInvite("ABCDE")
 	imc, ok := res["input_message_content"].(map[string]any)

@@ -363,6 +363,9 @@ func (r *Room) tryStart() {
 		}
 	}
 	r.scheduleTurnTimer()
+	if m := r.m.onStarted; m != nil {
+		go m(r.code)
+	}
 }
 
 // handleFire обрабатывает выстрел.
@@ -540,7 +543,15 @@ type Manager struct {
 
 	tgToken string                          // токен Telegram-бота для проверки initData; пусто — не проверять
 	tgScore func(tgUserID int64, score int) // выгрузка ЭЛО в рекорды Telegram-игры
+
+	onStarted func(code string)                 // бой начался (для Telegram-карточек)
+	onClosed  func(code string, hadBattle bool) // комната удалена
 }
+
+// SetOnStarted/SetOnClosed — подписки Telegram-бота на жизнь комнат:
+// начатый вызов отметить правкой карточки, истёкший — похоронить.
+func (m *Manager) SetOnStarted(fn func(string))      { m.onStarted = fn }
+func (m *Manager) SetOnClosed(fn func(string, bool)) { m.onClosed = fn }
 
 // SetTGScore подключает выгрузку итогового ЭЛО в таблицу рекордов Telegram.
 func (m *Manager) SetTGScore(fn func(int64, int)) { m.tgScore = fn }
@@ -746,8 +757,69 @@ func (m *Manager) ByToken(token string) *Room {
 
 func (m *Manager) remove(code string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	r := m.rooms[code]
 	delete(m.rooms, code)
+	m.mu.Unlock()
+	if r != nil && m.onClosed != nil {
+		r.mu.Lock()
+		hadBattle := r.state >= statePlaying
+		r.mu.Unlock()
+		go m.onClosed(code, hadBattle)
+	}
+}
+
+// RoomIsOpen — комната ещё ждёт гостей (для приёма чужих вызовов).
+// Пустая комната (её завёл бот по /seabattle, но по ссылке ещё никто не
+// тапнул) живёт, пока не истёк lobbyTTL.
+func (m *Manager) RoomIsOpen(code string) bool {
+	m.mu.Lock()
+	r := m.rooms[code]
+	m.mu.Unlock()
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.state != stateWaiting {
+		return false
+	}
+	if r.players[0] != nil && r.players[0].c != nil {
+		return true
+	}
+	return time.Since(r.createdAt) <= lobbyTTL
+}
+
+// StartJanitor раз в минуту убирает комнаты-пустышки, за которыми никто
+// так и не пришёл (например, вызов /seabattle в группе «в холостую»).
+// remove дёргает onClosed — бот поправит приглашение «вызов истёк».
+func (m *Manager) StartJanitor() {
+	go func() {
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		for range tick.C {
+			for _, code := range m.sweepGhosts() {
+				m.remove(code)
+			}
+		}
+	}()
+}
+
+// sweepGhosts — комнаты, которые так и остались пустыми дольше lobbyTTL.
+// Комнаты с игроками чистит их собственный grace-таймер — сюда не лезем.
+func (m *Manager) sweepGhosts() []string {
+	var dead []string
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for code, r := range m.rooms {
+		r.mu.Lock()
+		ghost := r.state == stateWaiting && r.players[0] == nil &&
+			time.Since(r.createdAt) > lobbyTTL
+		r.mu.Unlock()
+		if ghost {
+			dead = append(dead, code)
+		}
+	}
+	return dead
 }
 
 // Stats — живая сводка для страницы и админения.

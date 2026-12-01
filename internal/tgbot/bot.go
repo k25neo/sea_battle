@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,6 +26,17 @@ type Bot struct {
 	gameName string // game_short_name из BotFather (/newgame); пусто — inline без карточек
 	http     *http.Client
 	offset   int64
+
+	createRoom func() string // завести приватную комнату, вернуть код
+	roomOpen   func(code string) bool
+
+	mu    sync.Mutex
+	cards map[string]cardRef // код комнаты -> posted invite (для правок)
+}
+
+type cardRef struct {
+	chat int64
+	msg  int64
 }
 
 func New(token, apiBase, gameName string) *Bot {
@@ -35,9 +47,15 @@ func New(token, apiBase, gameName string) *Bot {
 		token:    token,
 		apiBase:  strings.TrimRight(apiBase, "/"),
 		gameName: gameName,
+		cards:    make(map[string]cardRef),
 		// long-polling getUpdates висит timeout секунд; запас по сети.
 		http: &http.Client{Timeout: 40 * time.Second},
 	}
+}
+
+// SetOps подключает игровые операции: создание комнат и проверка открытости.
+func (b *Bot) SetOps(create func() string, open func(string) bool) {
+	b.createRoom, b.roomOpen = create, open
 }
 
 func (b *Bot) call(method string, form url.Values) (json.RawMessage, error) {
@@ -90,8 +108,12 @@ type update struct {
 
 type msgUpdate struct {
 	Chat struct {
-		ID int64 `json:"id"`
+		ID   int64  `json:"id"`
+		Type string `json:"type"` // private | group | supergroup
 	} `json:"chat"`
+	From struct {
+		FirstName string `json:"first_name"`
+	} `json:"from"`
 	Text string `json:"text"`
 }
 
@@ -174,6 +196,96 @@ func (b *Bot) sendGameCard(chatID int64, code string) {
 	b.SendText(chatID, fmt.Sprintf("⚔️ Комната <code>%s</code> — войти: %s?room=%s", code, gameURL, code))
 }
 
+// parseSeabattle распознаёт команду вызова: /seabattle [@бот] [КОД].
+// Возвращает (это/seabattle, аргумент-код).
+func parseSeabattle(text string) (bool, string) {
+	fields := strings.Fields(text)
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
+		return false, ""
+	}
+	name := strings.SplitN(strings.TrimPrefix(fields[0], "/"), "@", 2)[0]
+	arg := ""
+	if len(fields) > 1 {
+		arg = strings.ToUpper(fields[1])
+	}
+	return strings.EqualFold(name, "seabattle"), arg
+}
+
+// handleGroup — вызов соперника прямо в группе: /seabattle создаёт комнату
+// и постит приглашение с кнопкой; /seabattle КОД — присоединиться к чужому
+// вызову, пока он жив.
+func (b *Bot) handleGroup(u *msgUpdate) {
+	ok, arg := parseSeabattle(u.Text)
+	if !ok {
+		return
+	}
+	switch {
+	case arg != "" && b.roomOpen != nil && b.roomOpen(arg):
+		b.postInvite(u.Chat.ID, u.From.FirstName, arg, true)
+	case arg == "" && b.createRoom != nil:
+		b.postInvite(u.Chat.ID, u.From.FirstName, b.createRoom(), false)
+	default:
+		b.SendText(u.Chat.ID, "Вызов не найден или уже истёк. Новый: /seabattle")
+	}
+}
+
+// postInvite постит (или ремонит, если join) карточку вызова с кнопкой входа.
+func (b *Bot) postInvite(chatID int64, fromName, code string, join bool) {
+	text := fmt.Sprintf("⚔️ <b>%s</b> вызывает на морской бой!\nКто первый тапнул — тот в бой. Ждём соперника…", fromName)
+	if join {
+		text = fmt.Sprintf("⚓️ <b>%s</b> присоединяется к бою — тапните тоже!", fromName)
+	}
+	markup := `{"inline_keyboard":[[{"text":"▶️ В бой!","url":"` + gameURL + "?room=" + code + `"}]]}`
+	res, err := b.call("sendMessage", url.Values{
+		"chat_id":      {fmt.Sprint(chatID)},
+		"text":         {text},
+		"parse_mode":   {"HTML"},
+		"reply_markup": {markup},
+	})
+	if err != nil || code == "" {
+		return
+	}
+	var sent struct {
+		MessageID int64 `json:"message_id"`
+	}
+	if json.Unmarshal(res, &sent) == nil && sent.MessageID != 0 && !join {
+		b.mu.Lock()
+		b.cards[code] = cardRef{chat: chatID, msg: sent.MessageID}
+		b.mu.Unlock()
+	}
+}
+
+// editCard правит приглашение, когда его смысл изменился.
+func (b *Bot) editCard(code, text string) {
+	b.mu.Lock()
+	ref, ok := b.cards[code]
+	delete(b.cards, code)
+	b.mu.Unlock()
+	if !ok {
+		return
+	}
+	_, _ = b.call("editMessageText", url.Values{
+		"chat_id":      {fmt.Sprint(ref.chat)},
+		"message_id":   {fmt.Sprint(ref.msg)},
+		"text":         {text},
+		"reply_markup": {`{"inline_keyboard":[]}`},
+	})
+}
+
+// NoteStarted — бой начался: кнопка больше не нужна.
+func (b *Bot) NoteStarted(code string) {
+	b.editCard(code, "⚔️ Бой идёт! Новый вызов: /seabattle")
+}
+
+// NoteClosed — комнату прибрали: помечаем приглашение (истёк/завершён).
+func (b *Bot) NoteClosed(code string, hadBattle bool) {
+	if hadBattle {
+		b.editCard(code, "🏁 Бой завершён. Новый вызов: /seabattle")
+	} else {
+		b.editCard(code, "⌛️ Вызов истёк — соперник не пришёл. Попробуй /seabattle ещё раз")
+	}
+}
+
 // handleDM — личная переписка с ботом: /start — подсказка, код комнаты —
 // карточка игры (её удобно переслать другу).
 func (b *Bot) handleDM(u *msgUpdate) {
@@ -234,7 +346,12 @@ func (b *Bot) Run(rooms RoomsFunc) {
 			case u.Inline != nil:
 				b.answer(u.Inline.ID, b.inlineResults(u.Inline.Query, rooms()))
 			case u.Message != nil:
-				b.handleDM(u.Message)
+				switch u.Message.Chat.Type {
+				case "group", "supergroup":
+					b.handleGroup(u.Message)
+				default:
+					b.handleDM(u.Message)
+				}
 			}
 		}
 	}
