@@ -108,6 +108,36 @@ button.primary {
   min-height: 24px;
 }
 
+/* На телефоне поля высокие и статус уезжает за верх экрана. Делаем его
+   липким (прилипает сверху при прокрутке) и подсвечиваем поле-цель, чтобы
+   чей ход было видно боковым зрением без прокрутки вверх. */
+#screen-battle .status {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0 0 14px;
+  padding: 9px 10px;
+  background: rgba(11, 22, 38, 0.92);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  backdrop-filter: blur(5px);
+}
+body.my-turn #battle-status { color: var(--accent); font-weight: 600; }
+
+.board.hot {
+  box-shadow: 0 0 0 2px var(--accent), 0 0 26px rgba(77, 178, 255, 0.45);
+  border-radius: 10px;
+  animation: hotPulse 1.7s ease-in-out infinite;
+}
+.board.clickable:not(.hot) { opacity: 0.7; }
+@keyframes hotPulse {
+  50% { box-shadow: 0 0 0 2px var(--accent), 0 0 7px rgba(77, 178, 255, 0.22); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board.hot { animation: none; }
+}
+
 .status b { color: var(--accent); letter-spacing: 2px; }
 
 .opp { font-size: 13px; opacity: 0.7; font-weight: 400; }

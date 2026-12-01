@@ -345,6 +345,11 @@ function renderStatus() {
     if (left > 0) t += ` · ⏳ ${left} с`;
   }
   $('battle-status').textContent = t;
+  // На телефоне статус можно не увидеть (скролл): пусть светится поле,
+  // по которому стрелять, а чужое ходом приглушается.
+  const hot = myTurn && phase === 'battle';
+  document.body.classList.toggle('my-turn', hot);
+  $('enemy-board').classList.toggle('hot', hot);
 }
 
 setInterval(renderStatus, 500);
