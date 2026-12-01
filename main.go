@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"flag"
+	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"os"
@@ -94,13 +96,16 @@ func main() {
 	flag.Parse()
 
 	m := room.NewManager()
+	var tgB *tgbot.Bot
 	if *tgToken != "" {
 		m.SetTGToken(*tgToken)
 		log.Printf("Telegram: проверяю подпись initData (бот-токен задан)")
 		b := tgbot.New(*tgToken, *tgAPI, *tgGame)
+		tgB = b
 		m.SetTGScore(b.SetScore)
-		// Вызов /seabattle в группе: бот заводит комнату и следит за её судьбой.
-		b.SetOps(func() string { return m.Create().Code() }, m.RoomIsOpen)
+		// Вызов /seabattle в группе: бот заводит комнату от имени чата
+		// (её партии попадут в статистику группы) и следит за её судьбой.
+		b.SetOps(func(chatID int64) string { return m.CreateInChat(chatID).Code() }, m.RoomIsOpen)
 		m.SetOnStarted(b.NoteStarted)
 		m.SetOnClosed(b.NoteClosed)
 		m.StartJanitor() // сироты от /seabattle (никто не тапнул ссылку)
@@ -120,6 +125,9 @@ func main() {
 		}
 		m.SetStore(st)
 		defer st.Close()
+		if tgB != nil {
+			tgB.SetStats(groupStatsText(st)) // /rating в группах
+		}
 	}
 	if *statsPath != "" {
 		m.LoadCounters(*statsPath)
@@ -140,5 +148,42 @@ func main() {
 	log.Printf("Морской бой: http://localhost%s", *addr)
 	if err := http.ListenAndServe(*addr, newServer(m)); err != nil {
 		log.Fatal(err)
+	}
+}
+
+// groupStatsText — ответ на /rating: топ побед в этой Telegram-группе.
+// Пустая строка — в чате ещё не играли (бот сам подскажет что ответить).
+func groupStatsText(st *store.Store) func(chatID, tgID int64) string {
+	return func(chatID, tgID int64) string {
+		meID := ""
+		if tgID != 0 {
+			meID = "tg:" + strconv.FormatInt(tgID, 10)
+		}
+		all, me, meRank, err := st.GroupLeaders(chatID, 0, meID)
+		if err != nil || len(all) == 0 {
+			return ""
+		}
+		const maxRows = 10
+		var sb strings.Builder
+		sb.WriteString("🏆 <b>Результаты этого чата</b>\n")
+		for i, g := range all {
+			if i >= maxRows {
+				fmt.Fprintf(&sb, "… ещё %d участников\n", len(all)-maxRows)
+				break
+			}
+			medal := []string{"🥇", "🥈", "🥉"}
+			place := fmt.Sprintf("%d.", i+1)
+			if i < len(medal) {
+				place = medal[i]
+			}
+			sb.WriteString(fmt.Sprintf("%s %s — %d 🏅 из %d\n",
+				place, html.EscapeString(g.Name), g.Wins, g.Games))
+		}
+		if me != nil {
+			fmt.Fprintf(&sb, "\nТы: №%d, %d побед из %d.", meRank, me.Wins, me.Games)
+		} else {
+			sb.WriteString("\nТы здесь ещё не играл — /seabattle")
+		}
+		return sb.String()
 	}
 }

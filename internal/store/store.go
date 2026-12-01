@@ -37,6 +37,11 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if _, err := db.Exec(`ALTER TABLE games ADD COLUMN chat_id INTEGER NOT NULL DEFAULT 0`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
 }
 
@@ -138,6 +143,16 @@ func expected(a, b float64) float64 { return 1 / (1 + math.Pow(10, (b-a)/400)) }
 // RecordGame фиксирует итог партии и пересчитывает ЭЛО обоим.
 // Пустой id участника (аноним) — партия в рейтинг не входит.
 func (s *Store) RecordGame(winnerID, loserID string) (wElo, wDelta, lElo, lDelta int, err error) {
+	return s.recordGame(winnerID, loserID, 0)
+}
+
+// RecordGameInChat — то же, но партия записывается в статистику Telegram-группы
+// (chat_id ≠ 0): по этим записям строится топ «кто сколько выиграл в чате».
+func (s *Store) RecordGameInChat(winnerID, loserID string, chatID int64) (wElo, wDelta, lElo, lDelta int, err error) {
+	return s.recordGame(winnerID, loserID, chatID)
+}
+
+func (s *Store) recordGame(winnerID, loserID string, chatID int64) (wElo, wDelta, lElo, lDelta int, err error) {
 	if winnerID == "" || loserID == "" || winnerID == loserID {
 		return 0, 0, 0, 0, nil
 	}
@@ -171,8 +186,8 @@ func (s *Store) RecordGame(winnerID, loserID string) (wElo, wDelta, lElo, lDelta
 		newL, time.Now().Unix(), loserID); err != nil {
 		return
 	}
-	if _, err = tx.Exec(`INSERT INTO games (winner, loser, finished_at) VALUES (?, ?, ?)`,
-		winnerID, loserID, time.Now().Unix()); err != nil {
+	if _, err = tx.Exec(`INSERT INTO games (winner, loser, finished_at, chat_id) VALUES (?, ?, ?, ?)`,
+		winnerID, loserID, time.Now().Unix(), chatID); err != nil {
 		return
 	}
 	return newW, newW - w.Elo, newL, newL - l.Elo, tx.Commit()
@@ -213,4 +228,53 @@ func (s *Store) Leaders(limit int, meID string, minGames int) (leaders []Player,
 		return leaders, me, 0, err
 	}
 	return leaders, me, meRank, nil
+}
+
+// GroupStat — результат игрока в партиях одной Telegram-группы.
+type GroupStat struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Wins  int    `json:"wins"`
+	Games int    `json:"games"`
+}
+
+// GroupLeaders — топ группы по числу побед (партии, записанные
+// RecordGameInChat). limit ≤ 0 — весь список; meId — позиция своего игрока.
+func (s *Store) GroupLeaders(chatID int64, limit int, meID string) ([]GroupStat, *GroupStat, int, error) {
+	rows, err := s.db.Query(`SELECT t.id, COALESCE(p.name, t.id), t.w, t.g FROM (
+			SELECT id, SUM(w) AS w, SUM(g) AS g FROM (
+				SELECT winner AS id, 1 AS w, 1 AS g FROM games WHERE chat_id=?
+				UNION ALL
+				SELECT loser  AS id, 0 AS w, 1 AS g FROM games WHERE chat_id=?)
+			GROUP BY id) t
+		LEFT JOIN players p ON p.id = t.id
+		ORDER BY t.w DESC, t.g DESC, t.id`, chatID, chatID)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	defer rows.Close()
+	var all []GroupStat
+	meRank := 0
+	for rows.Next() {
+		var st GroupStat
+		if err := rows.Scan(&st.ID, &st.Name, &st.Wins, &st.Games); err != nil {
+			return nil, nil, 0, err
+		}
+		all = append(all, st)
+		if st.ID == meID {
+			meRank = len(all)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, 0, err
+	}
+	var me *GroupStat
+	if meRank > 0 {
+		m := all[meRank-1]
+		me = &m
+	}
+	if limit > 0 && len(all) > limit {
+		all = all[:limit]
+	}
+	return all, me, meRank, nil
 }

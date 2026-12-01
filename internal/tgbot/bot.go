@@ -27,8 +27,9 @@ type Bot struct {
 	http     *http.Client
 	offset   int64
 
-	createRoom func() string // завести приватную комнату, вернуть код
+	createRoom func(chatID int64) string // завести комнату от имени группы, вернуть код
 	roomOpen   func(code string) bool
+	statsFn    func(chatID, tgID int64) string // текст топа группы для /rating
 
 	mu    sync.Mutex
 	cards map[string]cardRef // код комнаты -> posted invite (для правок)
@@ -54,9 +55,12 @@ func New(token, apiBase, gameName string) *Bot {
 }
 
 // SetOps подключает игровые операции: создание комнат и проверка открытости.
-func (b *Bot) SetOps(create func() string, open func(string) bool) {
+func (b *Bot) SetOps(create func(chatID int64) string, open func(string) bool) {
 	b.createRoom, b.roomOpen = create, open
 }
+
+// SetStats подключает формирование рейтинга группы для /rating.
+func (b *Bot) SetStats(fn func(chatID, tgID int64) string) { b.statsFn = fn }
 
 func (b *Bot) call(method string, form url.Values) (json.RawMessage, error) {
 	u := fmt.Sprintf("%s/bot%s/%s", b.apiBase, b.token, method)
@@ -120,6 +124,7 @@ type msgUpdate struct {
 		Type string `json:"type"` // private | group | supergroup
 	} `json:"chat"`
 	From struct {
+		ID        int64  `json:"id"`
 		FirstName string `json:"first_name"`
 	} `json:"from"`
 	Text string `json:"text"`
@@ -256,36 +261,49 @@ func (b *Bot) answerURL(queryID, u string) {
 	})
 }
 
-// parseSeabattle распознаёт команду вызова: /seabattle [@бот] [КОД].
-// Возвращает (это/seabattle, аргумент-код).
-func parseSeabattle(text string) (bool, string) {
+// commandName распознаёт «/имя[@бот] аргумент» → (имя, аргумент-в-верхний-регистр).
+func commandName(text string) (string, string) {
 	fields := strings.Fields(text)
 	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
-		return false, ""
+		return "", ""
 	}
 	name := strings.SplitN(strings.TrimPrefix(fields[0], "/"), "@", 2)[0]
 	arg := ""
 	if len(fields) > 1 {
 		arg = strings.ToUpper(fields[1])
 	}
-	return strings.EqualFold(name, "seabattle"), arg
+	return name, arg
 }
 
-// handleGroup — вызов соперника прямо в группе: /seabattle создаёт комнату
-// и постит приглашение с кнопкой; /seabattle КОД — присоединиться к чужому
-// вызову, пока он жив.
+// handleGroup — жизнь бота в группе: /seabattle вызывает соперника,
+// /rating показывает Results этого чата.
 func (b *Bot) handleGroup(u *msgUpdate) {
-	ok, arg := parseSeabattle(u.Text)
-	if !ok {
+	name, arg := commandName(u.Text)
+	switch strings.ToLower(name) {
+	case "seabattle":
+		switch {
+		case arg != "" && b.roomOpen != nil && b.roomOpen(arg):
+			b.postInvite(u.Chat.ID, u.From.FirstName, arg, true)
+		case arg == "" && b.createRoom != nil:
+			b.postInvite(u.Chat.ID, u.From.FirstName, b.createRoom(u.Chat.ID), false)
+		default:
+			b.SendText(u.Chat.ID, "Вызов не найден или уже истёк. Новый: /seabattle")
+		}
+	case "rating":
+		b.handleRating(u.Chat.ID, u.From.ID)
+	}
+}
+
+// handleRating отвечает таблицей побед этой группы.
+func (b *Bot) handleRating(chatID, tgID int64) {
+	if b.statsFn == nil {
+		b.SendText(chatID, "Статистика сейчас недоступна.")
 		return
 	}
-	switch {
-	case arg != "" && b.roomOpen != nil && b.roomOpen(arg):
-		b.postInvite(u.Chat.ID, u.From.FirstName, arg, true)
-	case arg == "" && b.createRoom != nil:
-		b.postInvite(u.Chat.ID, u.From.FirstName, b.createRoom(), false)
-	default:
-		b.SendText(u.Chat.ID, "Вызов не найден или уже истёк. Новый: /seabattle")
+	if text := b.statsFn(chatID, tgID); text != "" {
+		b.SendText(chatID, text)
+	} else {
+		b.SendText(chatID, "В этом чате ещё не играли. Начните: /seabattle")
 	}
 }
 

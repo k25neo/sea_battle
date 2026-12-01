@@ -57,6 +57,7 @@ type Room struct {
 	turn      int        // чей ход (индекс в players)
 	public    bool       // открыта для быстрого подбора
 	createdAt time.Time
+	chatID    int64 // Telegram-группа-инициатор (0 — не из группы)
 
 	grace *time.Timer // ждём возвращения отключившегося
 	ttl   *time.Timer // чистим пустую/завершённую комнату
@@ -415,7 +416,7 @@ func (r *Room) handleFire(c *Client, msg fireMsg) {
 		// Рейтинг пишем синхронно: локальный SQLite — миллисекунда, зато
 		// «+16» на экране гарантированно совпадёт с записанным профилем.
 		if r.m.store != nil && shooter.pid != "" && defender.pid != "" {
-			wElo, wDelta, lElo, lDelta, err := r.m.store.RecordGame(shooter.pid, defender.pid)
+			wElo, wDelta, lElo, lDelta, err := r.m.store.RecordGameInChat(shooter.pid, defender.pid, r.chatID)
 			if err == nil && wElo > 0 {
 				win.Elo, win.EloDelta = wElo, wDelta
 				lose.Elo, lose.EloDelta = lElo, lDelta
@@ -633,6 +634,16 @@ func (m *Manager) Create() *Room { return m.create(false) }
 
 // CreatePublic создаёт комнату для быстрого подбора соперника.
 func (m *Manager) CreatePublic() *Room { return m.create(true) }
+
+// CreateInChat — приватная комната, рождённая вызовом /seabattle в
+// Telegram-группе: сыгранные в ней партии попадут в статистику этой группы.
+func (m *Manager) CreateInChat(chatID int64) *Room {
+	r := m.create(false)
+	r.mu.Lock()
+	r.chatID = chatID
+	r.mu.Unlock()
+	return r
+}
 
 func (m *Manager) create(public bool) *Room {
 	m.mu.Lock()

@@ -62,25 +62,23 @@ func TestGameURLFor(t *testing.T) {
 	}
 }
 
-func TestParseSeabattle(t *testing.T) {
+func TestCommandName(t *testing.T) {
 	cases := []struct {
-		text string
-		ok   bool
-		arg  string
+		text, name, arg string
 	}{
-		{"/seabattle", true, ""},
-		{"/seabattle abc23", true, "ABC23"},
-		{"/SeaBattle@SeaBattle74Bot", true, ""}, // форма /команда@имя_бота
-		{"/seabattle@seabattle74bot ZZ99K", true, "ZZ99K"},
-		{"/start", false, ""},
-		{"привет", false, ""},
-		{"", false, ""},
-		{"/seabattlex", false, ""},
+		{"/seabattle", "seabattle", ""},
+		{"/seabattle abc23", "seabattle", "ABC23"},
+		{"/SeaBattle@SeaBattle74Bot", "SeaBattle", ""}, // форма /команда@имя_бота
+		{"/rating", "rating", ""},
+		{"/Rating@SeaBattle74Bot", "Rating", ""},
+		{"/start", "start", ""},
+		{"привет", "", ""},
+		{"", "", ""},
 	}
 	for _, c := range cases {
-		ok, arg := parseSeabattle(c.text)
-		if ok != c.ok || arg != c.arg {
-			t.Errorf("parseSeabattle(%q) = %v,%q; ждал %v,%q", c.text, ok, arg, c.ok, c.arg)
+		name, arg := commandName(c.text)
+		if name != c.name || arg != c.arg {
+			t.Errorf("commandName(%q) = %q,%q; ждал %q,%q", c.text, name, arg, c.name, c.arg)
 		}
 	}
 }

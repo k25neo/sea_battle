@@ -15,6 +15,48 @@ func newTestStore(t *testing.T) *Store {
 	return s
 }
 
+// TestGroupLeaders — топ побед конкретной Telegram-группы: партии,
+// записанные в разные чаты, не смешиваются; есть строка «про себя».
+func TestGroupLeaders(t *testing.T) {
+	s := newTestStore(t)
+	s.EnsureProfile(0, 1, "", "А")
+	s.EnsureProfile(0, 2, "", "Б")
+	s.EnsureProfile(0, 3, "", "В")
+	const chat = int64(-1001)
+
+	// В чате: А обыграл Б дважды, В обыграл А раз. Вне чата — победа В над Б.
+	s.RecordGameInChat("tg:1", "tg:2", chat)
+	s.RecordGameInChat("tg:1", "tg:2", chat)
+	s.RecordGameInChat("tg:3", "tg:1", chat)
+	s.RecordGame("tg:3", "tg:2") // chat_id = 0 — в_group-топ не попадёт
+
+	top, me, rank, err := s.GroupLeaders(chat, 0, "tg:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(top) != 3 {
+		t.Fatalf("в топе %d игрока: %+v", len(top), top)
+	}
+	if top[0].ID != "tg:1" || top[0].Wins != 2 || top[0].Games != 3 {
+		t.Errorf("первым должен быть А (2 победы из 3): %+v", top[0])
+	}
+	if top[1].ID != "tg:3" || top[1].Wins != 1 || top[1].Games != 1 {
+		t.Errorf("вторым В (1 из 1): %+v", top[1])
+	}
+	if me == nil || me.ID != "tg:1" || rank != 1 {
+		t.Errorf("про себя: me=%+v rank=%d", me, rank)
+	}
+
+	// Другая группа пуста.
+	if other, _, _, _ := s.GroupLeaders(-999, 0, ""); len(other) != 0 {
+		t.Errorf("чужая группа не должна ничего показывать: %+v", other)
+	}
+	// Неигравший: me пустое, ранг 0.
+	if _, me2, rank2, _ := s.GroupLeaders(chat, 0, "tg:99"); me2 != nil || rank2 != 0 {
+		t.Errorf("неигравший: me=%+v rank=%d", me2, rank2)
+	}
+}
+
 func TestEnsureProfileAndMerge(t *testing.T) {
 	s := newTestStore(t)
 
